@@ -1,0 +1,184 @@
+---
+# cspell:ignore insitu pinentry
+title: Verified Commits with GPG
+description: Generate, protect, import and configure a GPG key for verified Git commits in development containers
+---
+
+The Mind over Machine governance policy requires cryptographic signatures on commits that are pushed to `main`.
+This page describes the GPG setup used in this repository's development container.
+
+## How verification works
+
+Git signs a commit using your private key.
+GitHub checks the signature against the public key registered on your GitHub account.
+For GitHub to verify a new commit, the signing key must be registered with your account and the commit's committer email must match both an identity on the key and a verified email on your account.
+GitHub may display a different status in situations such as vigilant mode; see [GitHub's documentation on commit signature verification](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification).
+
+## Generate a key on the host
+
+Install [GnuPG](https://www.gnupg.org/download/) on your host and use a host terminal, not the disposable container.
+You can use an existing signing key instead of generating another one.
+List your existing secret keys with:
+
+```bash
+gpg --list-secret-keys --keyid-format=long --with-fingerprint
+```
+
+To generate a new key:
+
+```bash
+gpg --full-generate-key
+```
+
+Follow the prompts to choose a signing-capable key type, key size if applicable, and expiration date.
+Accepting the default key type is normally appropriate.
+Enter your name and a GitHub-verified email address, then protect the key with a strong passphrase.
+You can use your GitHub-provided no-reply address if it is the address you use for commits.
+
+List the secret keys again and copy the **full primary fingerprint** shown below the `sec` entry for your key:
+
+```bash
+gpg --list-secret-keys --keyid-format=long --with-fingerprint
+```
+
+Use the fingerprint without spaces wherever this guide says `<KEY_FINGERPRINT>`.
+For more detail, see [GitHub's key-generation guide](https://docs.github.com/en/authentication/managing-commit-signature-verification/generating-a-new-gpg-key).
+
+## Register the public key with GitHub
+
+On the host, export the public key, replacing the placeholder with your fingerprint:
+
+```bash
+gpg --armor --export <KEY_FINGERPRINT>
+```
+
+Copy the entire block, including `-----BEGIN PGP PUBLIC KEY BLOCK-----` and `-----END PGP PUBLIC KEY BLOCK-----`.
+In GitHub, open **Settings → SSH and GPG keys → New GPG key**, give it a title, paste the public key, and select **Add GPG key**.
+Confirm authentication if prompted.
+See [GitHub's registration instructions](https://docs.github.com/en/authentication/managing-commit-signature-verification/adding-a-gpg-key-to-your-github-account).
+
+Only the **public** key belongs on GitHub.
+Never upload or share a `PRIVATE KEY BLOCK`.
+
+## Provide the key to the container
+
+The dev container passes these host environment variables to the setup script:
+
+| Variable          | Value                                  | Required |
+| ----------------- | -------------------------------------- | -------- |
+| `GPG_KEY_ID`      | Primary fingerprint of the signing key | Yes      |
+| `GPG_PRIVATE_KEY` | Complete armored private-key export    | Yes      |
+| `GPG_PASSPHRASE`  | Passphrase protecting the private key  | No       |
+
+For example, in the host shell that launches your editor, replace the placeholder and export the private key directly into the environment:
+
+```bash
+export GPG_KEY_ID="<KEY_FINGERPRINT>"
+GPG_PRIVATE_KEY="$(gpg --armor --export-secret-keys "$GPG_KEY_ID")"
+export GPG_PRIVATE_KEY
+```
+
+Alternatively, resolve the private key and optional passphrase using your host secret manager and export the resulting values.
+If you provide `GPG_PASSPHRASE`, it must be the actual passphrase, not a filename or command.
+Omit it if you prefer to enter the passphrase interactively and your environment supports prompting.
+
+These variables must be present in the environment from which the editor or dev-container tooling is launched; exporting them in an unrelated terminal does not update an already-running editor.
+Restart the editor and rebuild the container if needed.
+After rebuilding, you can check their presence **inside the container** without printing their values:
+
+```bash
+test -n "${GPG_KEY_ID:-}" && echo "GPG key ID is available"
+test -n "${GPG_PRIVATE_KEY:-}" && echo "GPG private key is available"
+test -n "${GPG_PASSPHRASE:-}" && echo "GPG passphrase is available"
+```
+
+The last check is optional and prints nothing when no passphrase is provided.
+Treat the private key and passphrase as secrets: do not paste them into a repository, issue, pull request, chat, logs, or `devcontainer.json`.
+Environment variables can be accessible to processes in the container; use a trusted environment and secret manager.
+
+## Container setup
+
+The `post-create` wave runs the `gpg-auth` task when the container is created.
+You can rerun just that task from the repository root inside the container:
+
+```bash
+gh insitu task gpg-auth
+```
+
+The task skips setup if either `GPG_KEY_ID` or `GPG_PRIVATE_KEY` is absent, and reports a partial configuration.
+When both are present, it imports the key into `~/.gnupg-container`, checks that the requested secret key exists, and configures Git in this repository to sign commits with it.
+This separate GPG home uses a container-local agent instead of the potentially restricted agent forwarded by VS Code.
+The same `gpg-container.sh` script handles both setup and Git's GPG calls.
+The task does not reset existing GPG keys or configuration, but updates cache settings for the container-local agent.
+The imported private key remains in the container's GPG home; protect it accordingly.
+
+The agent caches passphrases for up to two hours.
+If `GPG_PASSPHRASE` is supplied, the task performs a signing operation to prime the cache.
+If it is omitted, GPG may prompt when the key is needed; prompting requires a working pinentry environment.
+The cache does not survive indefinitely: after expiry or an agent restart, GPG may ask again.
+
+## Check a signed commit
+
+Inside the container, check the repository's committer email and signing configuration:
+
+```bash
+git config --get user.email
+git config --get user.signingkey
+git config --get commit.gpgSign
+```
+
+The email must be an identity on the GPG key and a verified email on your GitHub account.
+If necessary, set the repository's email with `git config --local user.email "your-verified-email@example.com"`.
+
+After making a commit, inspect its actual committer and signature:
+
+```bash
+git log -1 --format='%cn <%ce>'
+git log --show-signature -1
+git verify-commit HEAD
+```
+
+A valid local signature reports `Good signature`; GPG may also warn if the key's owner trust has not been established locally.
+Local verification alone does not confirm GitHub attribution.
+Push your signed commit to your branch and check its status on GitHub.
+
+## Troubleshooting
+
+### The key is not imported
+
+Check both required environment variables as shown above, then inspect the container's secret keys:
+
+```bash
+gpg --homedir "$HOME/.gnupg-container" --list-secret-keys --keyid-format=long --with-fingerprint
+```
+
+Ensure `GPG_PRIVATE_KEY` contains the complete armored export and `GPG_KEY_ID` matches the intended key.
+Set the variables in the host environment and rebuild, or set them securely in the container and rerun `gh insitu task gpg-auth`.
+If a protected key requires a passphrase during non-interactive import, provide `GPG_PASSPHRASE` securely and rerun the task.
+
+The usual `gpg` command still uses the default GPG home and may connect to the forwarded host agent.
+Use `--homedir "$HOME/.gnupg-container"` to inspect the keyring used for this repository's signatures.
+
+### Signing asks for a passphrase or fails with a TTY error
+
+Prompting after cache expiry is expected.
+If you want automatic cache priming, provide `GPG_PASSPHRASE` securely and rerun the task.
+Otherwise, check that pinentry can use your terminal.
+For an interactive shell, setting the following may resolve a TTY error:
+
+```bash
+export GPG_TTY="$(tty)"
+```
+
+The setup script does not add this to your shell startup files.
+
+### GitHub does not mark the commit verified
+
+Check the commit's actual committer email and local signature as described above, then confirm that:
+
+- the matching public key is registered on your GitHub account;
+- the committer email appears on that key and is verified on GitHub; and
+- the key is valid for signing the new commit.
+
+GitHub retains verification records for previously verified commits, even if a key is later expired or revoked.
+See [GitHub's verification documentation](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification) for details.

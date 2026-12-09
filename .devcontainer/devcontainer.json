@@ -10,8 +10,8 @@
   },
   "postCreateCommand": "gh ext install devx-cafe/gh-insitu && gh insitu run post-create",
   "features": {
-    "ghcr.io/devcontainers/features/common-utils:2": {},
-    "ghcr.io/devcontainers/features/github-cli:1": {},
+    "ghcr.io/devcontainers/features/common-utils:2.7.2": {},
+    "ghcr.io/devcontainers/features/github-cli:1.1.3": {},
     "ghcr.io/devcontainers-extra/features/npm-packages:1": {
       "packages": [
         "cspell",
@@ -48,6 +48,9 @@
     "source=${localEnv:HOME},target=/localhome,type=bind,consistency=cached"
   ],
   "remoteEnv": {
-    "GH_TOKEN": "${localEnv:GH_TOKEN}"
+    "GH_TOKEN": "${localEnv:GH_TOKEN}",
+    "GPG_PRIVATE_KEY": "${localEnv:GPG_PRIVATE_KEY}",
+    "GPG_KEY_ID": "${localEnv:GPG_KEY_ID}",
+    "GPG_PASSPHRASE": "${localEnv:GPG_PASSPHRASE}"
   }
 }

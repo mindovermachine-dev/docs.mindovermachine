@@ -46,6 +46,10 @@ inventory:
       git config --local --get include.path | grep -e ../.gitconfig >/dev/null 2>&1 || \
       git config --local --add include.path ../.gitconfig
 
+  - id: "gpg-auth"
+    name: "Configure GPG signing"
+    command: ".devcontainer/gpg-container.sh"
+
   - id: astro-install
     name: "Install Astro dependencies"
     command: |
@@ -121,6 +125,7 @@ waves:
       - "install-takt-shortcuts"
       - "safe-repo"
       - "repo-gitconfig"
+      - "gpg-auth"
       - "astro-install"
       - "repo-install"
       - "install-browser"

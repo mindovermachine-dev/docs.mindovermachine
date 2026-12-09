@@ -9,7 +9,7 @@
   fast-forward = only
 
 [commit]
-	gpgsign = false
+	gpgsign = true
 
 [cname]
   stage = stage.leancrowd.dk
